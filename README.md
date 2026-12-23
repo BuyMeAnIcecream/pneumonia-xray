@@ -10,54 +10,84 @@ It is a learning project, not a medical tool, and no doctor has reviewed it.
 
 | Model | Validation (789 X-rays) | Official test set (624 X-rays) |
 |---|---|---|
-| ConvNeXt-Nano, first version | 76.6% | 92.6% |
-| **ConvNeXt-Nano, retrained to ignore corners (final)** | **74.8%** | **90.7%** (95% range 87.2 to 93.9) |
+| ConvNeXt-Nano | 76.6% | 92.6% |
+| ConvNeXt-Nano, retrained to ignore corners | 74.8% | 90.7% |
+| **RAD-DINO with a small classifier (final)** | **80.5%** (95% range 75.9 to 84.8) | **91.7%** (95% range 88.5 to 94.2) |
 
-The two columns belong together. The test set seems to be easier: a generic image model with a simple classifier on
-top shows a similar jump. The validation score is the more cautious guide to new X-rays.
+The steadiest number is a third one: over all 5,206 training X-rays, with every child judged by a classifier that never
+saw them, the final model gets **84.3%** (82.9 to 85.7). Its validation score comes from the same 5-fold test. The settings
+were picked on these X-rays too, so both may be slightly flattering.
+
+- **The gain on validation is real:** 5.7 points over the corner-proof ConvNeXt on the same X-rays (range 3.0 to 8.5).
+- **The gain on the test set may be chance.** The test set is also not a fair sample: its bacterial cases all come from
+  patients 78 to 175, for example, and it has none of the late-numbered bacterial cases, which the models find hardest.
+- **The final model's test score is not a blind one.** See "The mistake the test set caught" below.
 
 The final model on the test set:
 
 | Actual | Called bacterial | Called healthy | Called viral |
 |---|---|---|---|
-| Bacterial | **223** | 3 | 16 |
-| Healthy | 1 | **208** | 25 |
-| Viral | 13 | 0 | **135** |
+| Bacterial | **239** | 1 | 2 |
+| Healthy | 1 | **205** | 28 |
+| Viral | 19 | 1 | **128** |
 
-- Telling sick from healthy is the strong part: 387 of 390 sick children found, though 26 of 234 healthy ones were called sick.
-- Telling bacterial from viral is the weak part: on validation it finds 68% of bacterial and 66% of viral cases.
-- Validation is 15% of the training patients, with no patient number shared with training. It was also used to pick the best epoch.
-- Each version was scored on the test set once, and the final one was chosen before its test score was known.
+- Telling sick from healthy is the strong part: 388 of 390 sick children found, though 29 of 234 healthy ones were called sick.
+- Telling bacterial from viral is the weak part: 80.7% right in the 5-fold test.
 - The best saved 2020 run got 121 of 150 right (81%), on different images, so it can't be compared directly.
 
-## Why the final model scores lower
+## How the final model works
 
-Heat maps showed the first version glowing on the corners of the image, where the "R" marker often sits. So I
-retrained it with corners and edges randomly replaced, which makes them useless as clues. On validation:
+[RAD-DINO](https://huggingface.co/microsoft/rad-dino) is a network that Microsoft trained on 882,775 chest X-rays from five
+collections, none of them this one. It stays frozen here and turns each X-ray into 2,304 numbers. A small classifier (an SVM)
+learns the three answers from those. The whole thing runs on a laptop.
 
-| | First version | Final |
+## Two shortcuts it had to unlearn
+
+**Corners.** Heat maps showed the first ConvNeXt glowing on the corners of the image, where the "R" marker often sits.
+Training with corners and edges covered fixed most of that. In the final model, swapping all four corners with another X-ray's
+changes 1.7% of the answers.
+
+**Framing: the mistake the test set caught.** The first RAD-DINO version looked great in the 5-fold test (85.5%, with 99% of
+healthy children cleared), then scored only 85.1% on the test set, because it called 71 of 234 healthy children sick. Training
+X-rays showed why. When the top and bottom of the same healthy X-rays were trimmed, it cleared only 44% of them: it was partly
+judging how the picture was framed. Training on extra copies with random framing raised that to 93%.
+
+The fix was chosen on training X-rays only, but the first test score is what sent me looking, so 91.7% is a second look at the
+test set and not a blind result.
+
+| Final model, held-out training patients | Healthy cleared | Sick found |
 |---|---|---|
-| "Viral" answers with a glowing top-left corner | 54% | 2% |
-| "Sick" answers with any glowing corner | 48% | 24% |
-| Pull on the answer when corners are swapped with another X-ray's | +0.019 | +0.007 |
+| As is | 97.7% | 98.3% |
+| Corners swapped with another X-ray's | 97.7% | 99.0% |
+| Top and bottom trimmed | 93.0% | 99.7% |
+| Sides trimmed | 99.0% | 98.0% |
+| Zoomed in | 95.7% | 99.3% |
 
-That cost a little accuracy: 12 fewer right out of 624 on the test set. It isn't fully fixed either. Healthy X-rays
-still often light up around the neck and collarbones.
+## What didn't help
 
-A heat map shows what the model uses, not where the disease is. `check_maps.py` tests the maps by hiding what they
-mark and watching whether the answer changes.
+- Fine-tuning a medical network end to end, strongly or gently (tried on one fold): no better than leaving it frozen.
+- Combining three medical models: at most half a point.
+- Keeping the chest's true proportions instead of squashing the picture to a square.
+- More data probably wouldn't do much either: going from 10% to 100% of the children added about 3 points.
+
+Three different medical models got the same 531 of the 5,206 X-rays wrong, and in 508 of those they agreed on the same other
+answer. That suggests the limit is in the pictures and their labels more than in the model.
+
+## Heat maps
+
+A heat map shows what the model uses, not where the disease is. Each method was tested by hiding what it marks and checking
+that the answer weakens more than when the centre of the chest or random spots are hidden. The final model's maps still show
+small spots in the top corners of some healthy X-rays.
 
 ## Files
 
 | File | What it does |
 |---|---|
 | `prepare.py` | Indexes the X-rays and makes small copies |
-| `common.py` | Data split, augmentation, models and scoring |
-| `train.py` | Trains a model; `--cover` replaces corners and edges |
-| `evaluate.py` | Picks the best model on validation, then scores it on the test set |
-| `explain.py` | Makes the heat maps |
-| `check_corners.py` | Measures how much a model leans on the corners |
-| `check_maps.py` | Tests whether the heat maps point at what the model really uses |
+| `foundation.py` | **The final model:** features, 5-fold test, framing and corner checks, training, test, heat maps |
+| `common.py` | Data split, augmentation, ConvNeXt and scoring |
+| `train.py`, `evaluate.py` | Train and score the ConvNeXt versions |
+| `explain.py`, `check_maps.py`, `check_corners.py` | Heat maps for the ConvNeXt versions, and the tests of them |
 | `figure.py` | Draws random test X-rays next to their heat maps |
 
 ## Run it
@@ -70,20 +100,28 @@ python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python prepare.py
 
-# first version, then the final one
+# the final model; downloads RAD-DINO (346 MB) the first time
+.venv/bin/python foundation.py features
+.venv/bin/python foundation.py cv
+.venv/bin/python foundation.py check
+.venv/bin/python foundation.py fit
+.venv/bin/python foundation.py test
+.venv/bin/python figure.py foundation
+
+# the two earlier versions
 .venv/bin/python train.py convnext --epochs 8 --batch 16
 .venv/bin/python train.py convnext --epochs 8 --batch 16 --cover --out convnext-cover
-
 .venv/bin/python check_maps.py
 .venv/bin/python check_corners.py convnext convnext-cover
 .venv/bin/python evaluate.py convnext-cover
-.venv/bin/python figure.py convnext-cover
 ```
 
-It was built on an M2 Mac with 8 GB of memory, where a batch of 16 is about the limit. It uses an Apple GPU if there
-is one and the CPU otherwise. The X-rays, the trained weights and the heat map pictures are not in the repo.
+It was built on an M2 Mac with 8 GB of memory, where `features` takes about 30 minutes. It uses an Apple GPU if there is one
+and the CPU otherwise. The X-rays, the trained weights and the heat map pictures are not in the repo.
 
 ## Data
 
 Kermany, Zhang and Goldbaum (2018), *Labeled Optical Coherence Tomography (OCT) and Chest X-Ray Images for
 Classification*, Mendeley Data, v2, [doi:10.17632/rscbjbr9sj.2](https://doi.org/10.17632/rscbjbr9sj.2), CC BY 4.0.
+
+RAD-DINO: Pérez-García et al., [microsoft/rad-dino](https://huggingface.co/microsoft/rad-dino), MIT licence.
