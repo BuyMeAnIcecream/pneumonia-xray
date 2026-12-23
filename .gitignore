@@ -127,3 +127,8 @@ dmypy.json
 *.zip
 *.csv
 *.h5
+
+# X-rays, trained weights and pictures made from X-rays
+data/
+runs/
+.DS_Store
