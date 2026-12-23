@@ -15,11 +15,17 @@ SURFACE, INK, MUTED, HEAT = "#141413", "#f2f0ea", "#a3a19a", "#ff9d42"
 GLOW = LinearSegmentedColormap.from_list("glow", [(0, HEAT + "00"), (0.35, HEAT + "59"), (1, HEAT + "d9")])
 PER_ROW = 4
 
-RUN = sys.argv[1] if len(sys.argv) > 1 else "convnext-cover"
-model = load_model(RUN); x, y, rs = load("test")
+RUN = sys.argv[1] if len(sys.argv) > 1 else "foundation"
+x, y, rs = load("test")
 g = torch.Generator().manual_seed(3)  # random picks, not the prettiest ones
 k = torch.cat([(y == c).nonzero()[:, 0][torch.randperm(int((y == c).sum()), generator=g)[:PER_ROW]] for c in (1, 0, 2)])
-maps, ans, p = heat_map(model, plain(x[k].float() / 255))
+if RUN == "foundation":
+    import foundation as fm
+    small = torch.from_numpy(np.stack([fm.read((fm.original(rs[j]), 1, 1, None)) for j in k.tolist()])).float() / 255
+    head = fm.Head(**torch.load(fm.OUT / "head.pt", weights_only=True)).to(fm.DEVICE)
+    maps, ans = map(torch.cat, zip(*[fm.heat_map(fm.backbone(), head, b) for b in small.split(6)])); p = None  # this model gives answers, not percentages
+else:
+    maps, ans, p = heat_map(load_model(RUN), plain(x[k].float() / 255))
 
 plt.rcParams.update({"font.family": ["Helvetica Neue", "Arial", "sans-serif"], "text.color": INK})
 fig = plt.figure(figsize=(17, 7.6), facecolor=SURFACE)
@@ -39,5 +45,5 @@ for i, j in enumerate(k.tolist()):
         if q: a.imshow(m, cmap=GLOW, vmin=0, vmax=1)
     ok = ans[i] == y[j]
     fig.text(left, top + 0.012, f"Actually {LABELS[y[j]]}", fontsize=11.5)
-    fig.text(left + 0.114, top + 0.012, f"{'✓' if ok else '✗'} Says {LABELS[ans[i]]}, {p[i, ans[i]]:.0%}", fontsize=11.5, weight="normal" if ok else "bold", family=["Helvetica Neue", "Arial Unicode MS", "DejaVu Sans"])
+    fig.text(left + 0.114, top + 0.012, f"{'✓' if ok else '✗'} Says {LABELS[ans[i]]}" + ("" if p is None else f", {p[i, ans[i]]:.0%}"), fontsize=11.5, weight="normal" if ok else "bold", family=["Helvetica Neue", "Arial Unicode MS", "DejaVu Sans"])
 fig.savefig(f"runs/heatmaps_{RUN}.png", dpi=110, facecolor=SURFACE)
